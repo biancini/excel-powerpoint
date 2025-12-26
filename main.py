@@ -126,6 +126,29 @@ def main():
                              r.text = re.sub(r"<<.*?>>", partner_name, r.text)
 
             # Now handle <Key> tags logic (Sequential)
+
+            # Step 1: Detect and remove paragraphs with missing data
+            paragraphs_to_delete = []
+            if hasattr(shape, "text_frame"):
+                for p in shape.text_frame.paragraphs:
+                    if "<" not in p.text:
+                        continue
+                        
+                    # Check all tags in this paragraph
+                    tags_in_p = re.findall(r"<([^<>]+)>", p.text)
+                    for inner_key in tags_in_p:
+                        # If a tag is missing from our queues, treat line as invalid
+                        if inner_key not in replacement_queues:
+                            paragraphs_to_delete.append(p)
+                            break # Kill the line
+            
+                # Execute deletion 
+                for p in paragraphs_to_delete:
+                    p_element = p._element # explicit _element
+                    parent = p_element.getparent()
+                    if parent is not None:
+                        parent.remove(p_element)
+
             for p in shape.text_frame.paragraphs:
                 # OPTIMIZATION: Check if paragraph has any tags
                 if "<" not in p.text:
@@ -148,12 +171,14 @@ def main():
                     key = match.group(0)
                     inner_key = match.group(1)
                     
-                    val = key # Default to self if no replacement
                     if inner_key in replacement_queues:
                         try:
                             val = next(replacement_queues[inner_key])
                         except StopIteration:
-                            val = "" # Or handle as desired
+                            val = "" # Queue exhausted
+                    else:
+                        # Change: If key not in Excel, remove the placeholder
+                        val = "" 
                     
                     matches.append((match.start(), match.end(), val))
 
