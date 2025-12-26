@@ -31,9 +31,24 @@ def duplicate_slide(pres, index):
     # identifying mappings from old rId to new rId
     rels_mapping = {}
     
+    # The new slide already has a slideLayout relationship (created by add_slide).
+    # We must find its rId in the target and map the source's slideLayout rId to it.
+    target_layout_rid = None
+    if hasattr(dest.part, 'rels'):
+        for rel in dest.part.rels.values():
+            if "slideLayout" in rel.reltype:
+                target_layout_rid = rel.rId
+                break
+    
     for key, value in source.part.rels.items():
+        # Handle slideLayout: Map source rId to existing target rId
+        if "slideLayout" in value.reltype:
+            if target_layout_rid:
+                rels_mapping[value.rId] = target_layout_rid
+            continue
+
         # Skip notesSlide and slideLayout relationships (handled by add_slide)
-        if "notesSlide" in value.reltype or "slideLayout" in value.reltype:
+        if "notesSlide" in value.reltype: # separate check since we handled slideLayout above
             continue
             
         target = value._target

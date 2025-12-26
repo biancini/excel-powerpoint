@@ -127,54 +127,78 @@ def main():
 
             # Now handle <Key> tags logic (Sequential)
             for p in shape.text_frame.paragraphs:
-                # OPTIMIZATION: Check if paragraph has any tags at all
+                # OPTIMIZATION: Check if paragraph has any tags
                 if "<" not in p.text:
                     continue
 
-                # PASS 1: Try Run-Level Replacement (Preserves Formatting)
-                # We iterate runs and replace complete tags found inside them.
-                run_level_replaced = False
+                # Build full text and map indices to runs
+                # run_map: list of (start_index, end_index, run_object)
+                full_text = ""
+                run_map = []
+                current_idx = 0
                 for r in p.runs:
-                    if "<" in r.text and ">" in r.text:
-                         # Potential match
-                         def replacer_run(match):
-                            full_tag = match.group(0)
-                            inner_key = match.group(1)
-                            # Peek or consume? We must consume. 
-                            # But if we consume here, we can't consume in pass 2.
-                            # Standard logic: First come first served.
-                            if inner_key in replacement_queues:
-                                try:
-                                    return next(replacement_queues[inner_key])
-                                except StopIteration:
-                                    return ""
-                            return full_tag
+                    r_len = len(r.text)
+                    run_map.append((current_idx, current_idx + r_len, r))
+                    full_text += r.text
+                    current_idx += r_len
 
-                         new_run_text = re.sub(r"<([^<>]+)>", replacer_run, r.text)
-                         if new_run_text != r.text:
-                             r.text = new_run_text
-                             run_level_replaced = True
+                # Find all matches in the consolidated text
+                matches = []
+                for match in re.finditer(r"<([^<>]+)>", full_text):
+                    key = match.group(0)
+                    inner_key = match.group(1)
+                    
+                    val = key # Default to self if no replacement
+                    if inner_key in replacement_queues:
+                        try:
+                            val = next(replacement_queues[inner_key])
+                        except StopIteration:
+                            val = "" # Or handle as desired
+                    
+                    matches.append((match.start(), match.end(), val))
 
-                # PASS 2: Split Tags (Paragraph Level)
-                # If we still see tags in p.text, they must be split across runs.
-                # We must accept potential formatting loss for these edge cases.
-                text = p.text
-                if re.search(r"<([^<>]+)>", text):
+                # Apply replacements in REVERSE order to maintain valid indices
+                for start, end, val in reversed(matches):
+                    # Find affected runs
+                    # We need to distribute 'val' into the runs, 
+                    # and remove the original text 'key' from them.
                     
-                    def replacer_p(match):
-                        full_tag = match.group(0)
-                        inner_key = match.group(1)
-                        if inner_key in replacement_queues:
-                            try:
-                                return next(replacement_queues[inner_key])
-                            except StopIteration:
-                                return ""
-                        return full_tag
+                    # Strategy: Put 'val' in the START run of the match.
+                    # Clear the text of the match from subsequent runs.
+                    # This preserves the formatting of the START run for the inserted value.
                     
-                    new_text = re.sub(r"<([^<>]+)>", replacer_p, text)
-                    if new_text != text:
-                        # Warning: This resets runs and formatting!
-                        p.text = new_text
+                    processed = False
+                    
+                    for r_start_idx, r_end_idx, r in run_map:
+                        # Check intersection
+                        # Match: [start, end)
+                        # Run: [r_start_idx, r_end_idx)
+                        
+                        intersect_start = max(start, r_start_idx)
+                        intersect_end = min(end, r_end_idx)
+                        
+                        if intersect_start < intersect_end:
+                            # This run covers part of the match
+                            
+                            # Calculate local indices within run
+                            local_start = intersect_start - r_start_idx
+                            local_end = intersect_end - r_start_idx
+                            
+                            old_text = r.text
+                            # If this is the FIRST run of the match (start lies in it), insert val
+                            # Actually, we can just replace the intersection part.
+                            # But if match spans multiple runs, we only want to insert VAL once.
+                            
+                            prefix = old_text[:local_start]
+                            suffix = old_text[local_end:]
+                            
+                            if start >= r_start_idx and start < r_end_idx:
+                                # This is the start run
+                                r.text = prefix + str(val) + suffix
+                            else:
+                                # This is a subsequent run (middle or end)
+                                # Just remove the matched portion
+                                r.text = prefix + suffix
 
         for shape in new_slide.shapes:
             process_shape_sequential(shape)
